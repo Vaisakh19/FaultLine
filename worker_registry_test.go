@@ -66,4 +66,61 @@ func TestUnregisterNonexistentWorker(t *testing.T) {
 	if !errors.Is(err, ErrWorkerNotFound) {
 		t.Errorf("expected ErrWorkerNotFound, got %v", err)
 	}
+
+}
+func TestAcquireAvailableWorker(t *testing.T) {
+	registry := NewWorkerRegistry()
+
+	worker1 := &Worker{ID: "worker-01", Capacity: 4, ActiveJobs: 3}
+	worker2 := &Worker{ID: "worker-02", Capacity: 5, ActiveJobs: 2}
+	worker3 := &Worker{ID: "worker-03", Capacity: 2, ActiveJobs: 2}
+
+	registry.Register(worker1)
+	registry.Register(worker2)
+	registry.Register(worker3)
+
+	selected, err := registry.AcquireAvailableWorker()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if selected.ID != "worker-02" {
+		t.Errorf("expected worker-02, got %s", selected.ID)
+	}
+}
+func TestAcquireAvailableWorkerReservesSlot(t *testing.T) {
+	registry := NewWorkerRegistry()
+
+	worker := &Worker{
+		ID:       "worker-01",
+		Capacity: 3,
+	}
+
+	registry.Register(worker)
+
+	_, err := registry.AcquireAvailableWorker()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if worker.ActiveJobs != 1 {
+		t.Errorf("expected 1 active job, got %d", worker.ActiveJobs)
+	}
+}
+func TestAcquireAvailableWorkerNoCapacity(t *testing.T) {
+	registry := NewWorkerRegistry()
+
+	worker := &Worker{
+		ID:         "worker-01",
+		Capacity:   2,
+		ActiveJobs: 2,
+	}
+
+	registry.Register(worker)
+
+	_, err := registry.AcquireAvailableWorker()
+
+	if !errors.Is(err, ErrNoAvailableWorker) {
+		t.Errorf("expected ErrNoAvailableWorker, got %v", err)
+	}
 }

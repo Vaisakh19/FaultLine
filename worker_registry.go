@@ -10,6 +10,7 @@ var (
 	ErrEmptyWorkerID   = errors.New("worker ID cannot be empty")
 	ErrDuplicateWorker = errors.New("worker already registered")
 	ErrWorkerNotFound  = errors.New("worker not found")
+	ErrNoAvailableWorker = errors.New("no worker has available capacity")
 )
 
 type WorkerRegistry struct {
@@ -57,4 +58,30 @@ func (r *WorkerRegistry) Unregister(id string) error {
 
 	delete(r.workers, id)
 	return nil
+}
+func (r *WorkerRegistry) AcquireAvailableWorker() (*Worker, error) {
+    r.mu.Lock()
+    defer r.mu.Unlock()
+
+    var selected *Worker
+    maxSlots := 0
+
+    for _, worker := range r.workers {
+        slots := worker.AvailableSlots()
+
+        if slots > maxSlots {
+            selected = worker
+            maxSlots = slots
+        }
+    }
+
+    if selected == nil {
+        return nil, ErrNoAvailableWorker
+    }
+
+    if err := selected.TryAcquireSlot(); err != nil {
+        return nil, ErrNoAvailableWorker
+    }
+
+    return selected, nil
 }
