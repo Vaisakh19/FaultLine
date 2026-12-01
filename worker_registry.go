@@ -3,6 +3,7 @@ package main
 import ( 
 	"errors"
 	"sync"
+	"sort"
 )
 
 var (
@@ -63,25 +64,42 @@ func (r *WorkerRegistry) AcquireAvailableWorker() (*Worker, error) {
     r.mu.Lock()
     defer r.mu.Unlock()
 
-    var selected *Worker
-    maxSlots := 0
+    type candidate struct {
+        worker *Worker
+        slots  int
+    }
+
+    var candidates []candidate
 
     for _, worker := range r.workers {
         slots := worker.AvailableSlots()
 
-        if slots > maxSlots {
-            selected = worker
-            maxSlots = slots
+        if slots > 0 {
+            candidates = append(candidates, candidate{
+                worker: worker,
+                slots:  slots,
+            })
         }
     }
 
-    if selected == nil {
-        return nil, ErrNoAvailableWorker
+    sort.Slice(candidates, func(i, j int) bool {
+        if candidates[i].slots == candidates[j].slots {
+            return candidates[i].worker.ID < candidates[j].worker.ID
+        }
+
+        return candidates[i].slots > candidates[j].slots
+    })
+
+    for _, candidate := range candidates {
+        if err := candidate.worker.TryAcquireSlot(); err != nil {
+            if errors.Is(err, ErrWorkerAtCapacity) {
+                continue
+            }
+            return nil, err
+        }
+
+        return candidate.worker, nil
     }
 
-    if err := selected.TryAcquireSlot(); err != nil {
-        return nil, ErrNoAvailableWorker
-    }
-
-    return selected, nil
+    return nil, ErrNoAvailableWorker
 }

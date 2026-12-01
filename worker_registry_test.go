@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"testing"
+	"sync"
+	"sync/atomic"
 )
 
 func TestRegisterWorker(t *testing.T) {
@@ -123,4 +125,44 @@ func TestAcquireAvailableWorkerNoCapacity(t *testing.T) {
 	if !errors.Is(err, ErrNoAvailableWorker) {
 		t.Errorf("expected ErrNoAvailableWorker, got %v", err)
 	}
+}
+func TestConcurrentAcquireAvailableWorker(t *testing.T) {
+    registry := NewWorkerRegistry()
+
+    worker := &Worker{
+        ID:       "worker-01",
+        Capacity: 5,
+    }
+
+    if err := registry.Register(worker); err != nil {
+        t.Fatalf("failed to register worker: %v", err)
+    }
+
+    const attempts = 10
+
+    var wg sync.WaitGroup
+    var successCount atomic.Int32
+
+    for i := 0; i < attempts; i++ {
+        wg.Add(1)
+
+        go func() {
+            defer wg.Done()
+
+            _, err := registry.AcquireAvailableWorker()
+            if err == nil {
+                successCount.Add(1)
+            }
+        }()
+    }
+
+    wg.Wait()
+
+    if got := successCount.Load(); got != 5 {
+        t.Errorf("expected 5 successful acquisitions, got %d", got)
+    }
+
+    if worker.ActiveJobs != 5 {
+        t.Errorf("expected 5 active jobs, got %d", worker.ActiveJobs)
+    }
 }
