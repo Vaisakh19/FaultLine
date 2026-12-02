@@ -12,6 +12,7 @@ var (
 	ErrDuplicateWorker = errors.New("worker already registered")
 	ErrWorkerNotFound  = errors.New("worker not found")
 	ErrNoAvailableWorker = errors.New("no worker has available capacity")
+	ErrWorkerHasActiveJobs = errors.New("worker has active jobs")
 )
 
 type workerCandidate struct {
@@ -73,14 +74,20 @@ func (r *WorkerRegistry) Get(id string) (*Worker, bool) {
 }
 
 func (r *WorkerRegistry) Unregister(id string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.workers[id]; !exists {
-		return ErrWorkerNotFound
-	}
+    r.mu.Lock()
+    defer r.mu.Unlock()
 
-	delete(r.workers, id)
-	return nil
+    worker, exists := r.workers[id]
+    if !exists {
+        return ErrWorkerNotFound
+    }
+
+    if worker.HasActiveJobs() {
+        return ErrWorkerHasActiveJobs
+    }
+
+    delete(r.workers, id)
+    return nil
 }
 func (r *WorkerRegistry) AcquireAvailableWorker() (*Worker, error) {
     r.mu.Lock()

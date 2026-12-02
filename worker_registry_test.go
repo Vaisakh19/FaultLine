@@ -241,3 +241,29 @@ func TestAcquireAvailableWorkerFallsBackWhenCandidateIsFull(t *testing.T) {
         t.Errorf("expected worker B ActiveJobs = 1, got %d", workerB.ActiveJobs)
     }
 }
+func TestUnregisterWorkerWithActiveJobs(t *testing.T) {
+    registry := NewWorkerRegistry()
+
+    worker := &Worker{
+        ID:       "worker-1",
+        Capacity: 3,
+    }
+
+    if err := registry.Register(worker); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := worker.TryAcquireSlot(); err != nil {
+        t.Fatal(err)
+    }
+
+    err := registry.Unregister("worker-1")
+
+    if !errors.Is(err, ErrWorkerHasActiveJobs) {
+        t.Fatalf("expected ErrWorkerHasActiveJobs, got %v", err)
+    }
+
+    if _, exists := registry.Get("worker-1"); !exists {
+        t.Fatal("worker should remain registered")
+    }
+}

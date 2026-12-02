@@ -47,3 +47,9 @@ func (w *Worker) ReleaseSlot() error {
     w.ActiveJobs--
     return nil
 }
+func (w *Worker) HasActiveJobs() bool {
+    w.mu.Lock()
+    defer w.mu.Unlock()
+
+    return w.ActiveJobs > 0
+}
