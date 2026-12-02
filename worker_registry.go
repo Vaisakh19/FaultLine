@@ -14,6 +14,28 @@ var (
 	ErrNoAvailableWorker = errors.New("no worker has available capacity")
 )
 
+type workerCandidate struct {
+    worker *Worker
+    slots  int
+}
+
+func acquireCandidate(candidates []workerCandidate) (*Worker, error) {
+    for _, candidate := range candidates {
+        err := candidate.worker.TryAcquireSlot()
+
+        if errors.Is(err, ErrWorkerAtCapacity) {
+            continue
+        }
+
+        if err != nil {
+            return nil, err
+        }
+
+        return candidate.worker, nil
+    }
+
+    return nil, ErrNoAvailableWorker
+}
 type WorkerRegistry struct {
 	mu      sync.Mutex
 	workers map[string]*Worker
@@ -64,18 +86,13 @@ func (r *WorkerRegistry) AcquireAvailableWorker() (*Worker, error) {
     r.mu.Lock()
     defer r.mu.Unlock()
 
-    type candidate struct {
-        worker *Worker
-        slots  int
-    }
-
-    var candidates []candidate
+    var candidates []workerCandidate
 
     for _, worker := range r.workers {
         slots := worker.AvailableSlots()
 
         if slots > 0 {
-            candidates = append(candidates, candidate{
+            candidates = append(candidates, workerCandidate{
                 worker: worker,
                 slots:  slots,
             })
@@ -90,16 +107,13 @@ func (r *WorkerRegistry) AcquireAvailableWorker() (*Worker, error) {
         return candidates[i].slots > candidates[j].slots
     })
 
-    for _, candidate := range candidates {
-        if err := candidate.worker.TryAcquireSlot(); err != nil {
-            if errors.Is(err, ErrWorkerAtCapacity) {
-                continue
-            }
-            return nil, err
-        }
-
-        return candidate.worker, nil
+    return acquireCandidate(candidates)
+}
+func (r *WorkerRegistry) ReleaseWorkerSlot(id string) error {
+    worker, exists := r.Get(id)
+    if !exists {
+        return ErrWorkerNotFound
     }
 
-    return nil, ErrNoAvailableWorker
+    return worker.ReleaseSlot()
 }

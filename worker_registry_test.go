@@ -166,3 +166,78 @@ func TestConcurrentAcquireAvailableWorker(t *testing.T) {
         t.Errorf("expected 5 active jobs, got %d", worker.ActiveJobs)
     }
 }
+func TestReleaseWorkerSlot(t *testing.T) {
+    registry := NewWorkerRegistry()
+
+    worker := &Worker{
+        ID:         "worker-01",
+        Capacity:   3,
+        ActiveJobs: 2,
+    }
+
+    if err := registry.Register(worker); err != nil {
+        t.Fatalf("registration failed: %v", err)
+    }
+
+    if err := registry.ReleaseWorkerSlot("worker-01"); err != nil {
+        t.Fatalf("unexpected error: %v", err)
+    }
+
+    if worker.ActiveJobs != 1 {
+        t.Errorf("expected 1 active job, got %d", worker.ActiveJobs)
+    }
+}
+func TestReleaseWorkerSlotNotFound(t *testing.T) {
+    registry := NewWorkerRegistry()
+
+    err := registry.ReleaseWorkerSlot("unknown-worker")
+
+    if !errors.Is(err, ErrWorkerNotFound) {
+        t.Errorf("expected ErrWorkerNotFound, got %v", err)
+    }
+}
+func TestReleaseWorkerSlotNoActiveJobs(t *testing.T) {
+    registry := NewWorkerRegistry()
+
+    worker := &Worker{
+        ID:       "worker-01",
+        Capacity: 3,
+    }
+
+    if err := registry.Register(worker); err != nil {
+        t.Fatalf("registration failed: %v", err)
+    }
+
+    err := registry.ReleaseWorkerSlot("worker-01")
+
+    if !errors.Is(err, ErrNoActiveJobs) {
+        t.Errorf("expected ErrNoActiveJobs, got %v", err)
+    }
+}
+func TestAcquireAvailableWorkerFallsBackWhenCandidateIsFull(t *testing.T) {
+    workerA := &Worker{ID: "worker-A", Capacity: 1}
+    workerB := &Worker{ID: "worker-B", Capacity: 2}
+
+    candidates := []workerCandidate{
+        {worker: workerA, slots: 1},
+        {worker: workerB, slots: 2},
+    }
+
+    // Simulate worker A becoming full after candidate selection.
+    if err := workerA.TryAcquireSlot(); err != nil {
+        t.Fatal(err)
+    }
+
+    selected, err := acquireCandidate(candidates)
+    if err != nil {
+        t.Fatalf("expected fallback to worker B, got: %v", err)
+    }
+
+    if selected.ID != "worker-B" {
+        t.Fatalf("expected worker-B, got %s", selected.ID)
+    }
+
+    if workerB.ActiveJobs != 1 {
+        t.Errorf("expected worker B ActiveJobs = 1, got %d", workerB.ActiveJobs)
+    }
+}

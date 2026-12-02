@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/url"
 	"os"
 	"testing"
@@ -149,7 +148,10 @@ func TestUpdateJobStatusNotFound(t *testing.T) {
 }
 func TestGetNextJob(t *testing.T) {
 	dbpool := setupTestDB(t)
-
+	_, err := dbpool.Exec(context.Background(), "DELETE FROM jobs")
+if err != nil {
+    t.Fatalf("failed to clean test database: %v", err)
+}
 	jobs := []Job{
 		{
 			Name:     "Email Report",
@@ -252,16 +254,8 @@ func TestGetNextJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to insert completed job: %v", err)
 	}
-
 	// Test empty queue.
 	_, err = getNextJob(dbpool)
-	fmt.Printf(
-		"Selected Job: ID=%d, Name=%s, Priority=%d, Status=%s\n",
-		nextJob.ID,
-		nextJob.Name,
-		nextJob.Priority,
-		nextJob.Status,
-	)
 	if !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("expected pgx.ErrNoRows, got %v", err)
 	}
