@@ -622,3 +622,118 @@ func TestRunSchedulerRejectsInvalidInterval(t *testing.T) {
 		})
 	}
 }
+func TestUnassignedJobHasNilWorkerID(t *testing.T) {
+    dbpool := setupTestDB(t)
+
+    job := Job{
+        Name:     "Test Assignment",
+        Priority: 3,
+        Status:   JobStatusQueued,
+    }
+
+    if err := insertJob(dbpool, &job); err != nil {
+        t.Fatalf("failed to insert job: %v", err)
+    }
+
+    t.Cleanup(func() {
+        _, err := dbpool.Exec(
+            context.Background(),
+            "DELETE FROM jobs WHERE id = $1",
+            job.ID,
+        )
+        if err != nil {
+            t.Errorf("cleanup failed: %v", err)
+        }
+    })
+
+    retrieved, err := getJobByID(dbpool, job.ID)
+    if err != nil {
+        t.Fatalf("failed to retrieve job: %v", err)
+    }
+
+    if retrieved.AssignedWorkerID != nil {
+        t.Fatalf(
+            "expected nil AssignedWorkerID, got %v",
+            *retrieved.AssignedWorkerID,
+        )
+    }
+}
+
+func TestClaimNextJobForWorker(t *testing.T) {
+    dbpool := setupTestDB(t)
+    ctx := context.Background()
+
+    // Remove leftover queued jobs so this test is deterministic.
+    _, err := dbpool.Exec(
+        ctx,
+        "DELETE FROM jobs WHERE status = $1",
+        JobStatusQueued,
+    )
+    if err != nil {
+        t.Fatalf("failed to clean queued jobs: %v", err)
+    }
+
+    job := Job{
+        Name:     "Worker Assignment Test",
+        Priority: 5,
+        Status:   JobStatusQueued,
+    }
+
+    if err := insertJob(dbpool, &job); err != nil {
+        t.Fatalf("failed to insert job: %v", err)
+    }
+
+    t.Cleanup(func() {
+        _, err := dbpool.Exec(
+            ctx,
+            "DELETE FROM jobs WHERE id = $1",
+            job.ID,
+        )
+        if err != nil {
+            t.Errorf("cleanup failed: %v", err)
+        }
+    })
+
+    workerID := "worker-01"
+
+    // Claim the job for the specified worker.
+    claimedJob, err := claimNextJobForWorker(ctx, dbpool, workerID)
+    if err != nil {
+        t.Fatalf("failed to claim job: %v", err)
+    }
+
+    // Verify the returned job.
+    if claimedJob.Status != JobStatusAssigned {
+        t.Errorf(
+            "expected status ASSIGNED, got %s",
+            claimedJob.Status,
+        )
+    }
+
+    if claimedJob.AssignedWorkerID == nil {
+        t.Fatal("expected assigned worker ID, got nil")
+    }
+
+    if *claimedJob.AssignedWorkerID != workerID {
+        t.Errorf(
+            "expected worker ID %s, got %s",
+            workerID,
+            *claimedJob.AssignedWorkerID,
+        )
+    }
+
+    // Verify that the assignment was persisted in PostgreSQL.
+    storedJob, err := getJobByID(dbpool, job.ID)
+    if err != nil {
+        t.Fatalf("failed to retrieve stored job: %v", err)
+    }
+
+    if storedJob.Status != JobStatusAssigned {
+        t.Errorf("expected stored status ASSIGNED, got %s", storedJob.Status)
+    }
+
+    if storedJob.AssignedWorkerID == nil ||
+        *storedJob.AssignedWorkerID != workerID {
+        t.Errorf("worker assignment was not persisted correctly")
+    }
+}

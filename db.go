@@ -47,10 +47,10 @@ func insertJob(dbpool *pgxpool.Pool, job *Job) error {
 }
 func getJobs(dbpool *pgxpool.Pool) ([]Job, error) {
 	query := `
-        SELECT id, name, priority, status
-        FROM jobs
-        ORDER BY id
-    `
+    SELECT id, name, priority, status, assigned_worker_id
+    FROM jobs
+    ORDER BY id
+`
 
 	rows, err := dbpool.Query(context.Background(), query)
 	if err != nil {
@@ -69,6 +69,7 @@ func getJobs(dbpool *pgxpool.Pool) ([]Job, error) {
 			&job.Name,
 			&job.Priority,
 			&job.Status,
+			&job.AssignedWorkerID,
 		)
 
 		if err != nil {
@@ -82,7 +83,7 @@ func getJobs(dbpool *pgxpool.Pool) ([]Job, error) {
 }
 func getJobByID(dbpool *pgxpool.Pool, id int) (Job, error) {
 	query := `
-        SELECT id, name, priority, status
+        SELECT id, name, priority, status, assigned_worker_id
         FROM jobs
         WHERE id = $1
     `
@@ -98,6 +99,7 @@ func getJobByID(dbpool *pgxpool.Pool, id int) (Job, error) {
 		&job.Name,
 		&job.Priority,
 		&job.Status,
+		&job.AssignedWorkerID,
 	)
 
 	if err != nil {
@@ -155,7 +157,7 @@ func updateJobStatus(
 }
 func getNextJob(dbpool *pgxpool.Pool) (*Job, error) {
 	query := `
-        SELECT id, name, priority, status
+        SELECT id, name, priority, status, assigned_worker_id
         FROM jobs
         WHERE status = $1
         ORDER BY priority DESC, id ASC
@@ -173,6 +175,7 @@ func getNextJob(dbpool *pgxpool.Pool) (*Job, error) {
 		&job.Name,
 		&job.Priority,
 		&job.Status,
+		&job.AssignedWorkerID,
 	)
 
 	if err != nil {
@@ -181,16 +184,42 @@ func getNextJob(dbpool *pgxpool.Pool) (*Job, error) {
 
 	return &job, nil
 }
-func claimNextJob(ctx context.Context, dbpool *pgxpool.Pool) (*Job, error) {
+// Existing function: preserves the old claim behaviour.
+func claimNextJob(
+    ctx context.Context,
+    dbpool *pgxpool.Pool,
+) (*Job, error) {
+    return claimNextJobToWorker(ctx, dbpool, nil)
+}
 
-	tx, err := dbpool.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
+// New function: claims a job for a specific worker.
+func claimNextJobForWorker(
+    ctx context.Context,
+    dbpool *pgxpool.Pool,
+    workerID string,
+) (*Job, error) {
+    if workerID == "" {
+        return nil, ErrEmptyWorkerID
+    }
 
-	query := `
-        SELECT id, name, priority, status
+    return claimNextJobToWorker(ctx, dbpool, &workerID)
+}
+
+// Shared transactional implementation.
+func claimNextJobToWorker(
+    ctx context.Context,
+    dbpool *pgxpool.Pool,
+    workerID *string,
+) (*Job, error) {
+
+    tx, err := dbpool.Begin(ctx)
+    if err != nil {
+        return nil, err
+    }
+    defer tx.Rollback(ctx)
+
+    query := `
+        SELECT id, name, priority, status, assigned_worker_id
         FROM jobs
         WHERE status = $1
         ORDER BY priority DESC, id ASC
@@ -198,42 +227,45 @@ func claimNextJob(ctx context.Context, dbpool *pgxpool.Pool) (*Job, error) {
         FOR UPDATE SKIP LOCKED
     `
 
-	var job Job
+    var job Job
 
-	err = tx.QueryRow(ctx, query, JobStatusQueued).Scan(
-		&job.ID,
-		&job.Name,
-		&job.Priority,
-		&job.Status,
-	)
+    err = tx.QueryRow(ctx, query, JobStatusQueued).Scan(
+        &job.ID,
+        &job.Name,
+        &job.Priority,
+        &job.Status,
+        &job.AssignedWorkerID,
+    )
 
-	if err != nil {
-		return nil, err
-	}
+    if err != nil {
+        return nil, err
+    }
 
-	// We'll update the job status here next.
+    updateQuery := `
+        UPDATE jobs
+        SET status = $1, assigned_worker_id = $2
+        WHERE id = $3
+        RETURNING status, assigned_worker_id
+    `
 
-	updateQuery := `
-    UPDATE jobs
-    SET status = $1
-    WHERE id = $2
-    RETURNING status
-`
+    err = tx.QueryRow(
+        ctx,
+        updateQuery,
+        JobStatusAssigned,
+        workerID,
+        job.ID,
+    ).Scan(
+        &job.Status,
+        &job.AssignedWorkerID,
+    )
 
-	err = tx.QueryRow(
-		ctx,
-		updateQuery,
-		JobStatusAssigned,
-		job.ID,
-	).Scan(&job.Status)
+    if err != nil {
+        return nil, err
+    }
 
-	if err != nil {
-		return nil, err
-	}
+    if err := tx.Commit(ctx); err != nil {
+        return nil, err
+    }
 
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-
-	return &job, nil
+    return &job, nil
 }

@@ -31,6 +31,7 @@ type Job struct {
 	Name     string    `json:"name"`
 	Priority int       `json:"priority"`
 	Status   JobStatus `json:"status"`
+	AssignedWorkerID *string   `json:"assigned_worker_id"`
 }
 
 var nextJobID = 1
