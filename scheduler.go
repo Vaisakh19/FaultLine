@@ -10,31 +10,44 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-
 var ErrInvalidSchedulerInterval = errors.New("scheduler interval must be positive")
 
+// runScheduler preserves the existing scheduler interface.
+// It is retained for existing tests and callers.
 func runScheduler(ctx context.Context, dbpool *pgxpool.Pool, interval time.Duration) error {
+	return runSchedulerWithWorkers(ctx, dbpool, nil, interval)
+}
+
+func runSchedulerWithWorkers(
+	ctx context.Context,
+	dbpool *pgxpool.Pool,
+	registry *WorkerRegistry,
+	interval time.Duration,
+) error {
 	if interval <= 0 {
 		return ErrInvalidSchedulerInterval
+	}
+
+	if registry == nil {
+		return errors.New("worker registry cannot be nil")
 	}
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
-	processNextJob(ctx, dbpool)
+	processNextJobWithWorkers(ctx, dbpool, registry)
 
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-
 		case <-ticker.C:
-			processNextJob(ctx, dbpool)
+			processNextJobWithWorkers(ctx, dbpool, registry)
 		}
 	}
 }
 
-
+// Existing helper retained for tests that exercise cancellation.
 func processNextJob(ctx context.Context, dbpool *pgxpool.Pool) {
 	for {
 		if ctx.Err() != nil {
@@ -42,14 +55,8 @@ func processNextJob(ctx context.Context, dbpool *pgxpool.Pool) {
 		}
 
 		job, err := claimNextJob(ctx, dbpool)
-
 		if err != nil {
-			// Cancellation during the database operation is normal.
-			if ctx.Err() != nil {
-				return
-			}
-
-			if errors.Is(err, pgx.ErrNoRows) {
+			if ctx.Err() != nil || errors.Is(err, pgx.ErrNoRows) {
 				return
 			}
 
@@ -58,5 +65,49 @@ func processNextJob(ctx context.Context, dbpool *pgxpool.Pool) {
 		}
 
 		log.Printf("scheduler: claimed job %d", job.ID)
+	}
+}
+
+func processNextJobWithWorkers(
+	ctx context.Context,
+	dbpool *pgxpool.Pool,
+	registry *WorkerRegistry,
+) {
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+
+		worker, err := registry.AcquireAvailableWorker()
+		if err != nil {
+			if errors.Is(err, ErrNoAvailableWorker) {
+				return
+			}
+
+			log.Printf("scheduler: failed to acquire worker: %v", err)
+			return
+		}
+
+		job, err := claimNextJobForWorker(ctx, dbpool, worker.ID)
+		if err != nil {
+			// The slot was reserved, but no job was assigned.
+			if releaseErr := worker.ReleaseSlot(); releaseErr != nil {
+				log.Printf("scheduler: failed to release worker slot: %v", releaseErr)
+			}
+
+			if ctx.Err() != nil || errors.Is(err, pgx.ErrNoRows) {
+				return
+			}
+
+			log.Printf("scheduler: failed to claim job: %v", err)
+			return
+		}
+
+		// Keep the slot reserved until the job finishes.
+		log.Printf(
+			"scheduler: assigned job %d to worker %s",
+			job.ID,
+			worker.ID,
+		)
 	}
 }

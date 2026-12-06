@@ -27,10 +27,10 @@ const (
 )
 
 type Job struct {
-	ID       int       `json:"id"`
-	Name     string    `json:"name"`
-	Priority int       `json:"priority"`
-	Status   JobStatus `json:"status"`
+	ID               int       `json:"id"`
+	Name             string    `json:"name"`
+	Priority         int       `json:"priority"`
+	Status           JobStatus `json:"status"`
 	AssignedWorkerID *string   `json:"assigned_worker_id"`
 }
 
@@ -193,6 +193,10 @@ func main() {
 	mux.HandleFunc("PATCH /jobs/{id}/status", patchJobStatusHandler(dbpool))
 
 	// Create a shared context for the scheduler.
+	// Create a shared worker registry.
+	workerRegistry := NewWorkerRegistry()
+
+	// Create a shared context for the scheduler.
 	schedulerCtx, cancelScheduler := context.WithCancel(ctx)
 	defer cancelScheduler()
 
@@ -206,7 +210,12 @@ func main() {
 	schedulerErr := make(chan error, 1)
 
 	go func() {
-		schedulerErr <- runScheduler(schedulerCtx, dbpool, time.Second)
+		schedulerErr <- runSchedulerWithWorkers(
+			schedulerCtx,
+			dbpool,
+			workerRegistry,
+			time.Second,
+		)
 	}()
 
 	// Start the HTTP server in a separate goroutine.

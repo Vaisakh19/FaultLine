@@ -3,12 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"net/url"
 	"os"
 	"testing"
 	"time"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func setupTestDB(t *testing.T) *pgxpool.Pool {
@@ -149,9 +149,9 @@ func TestUpdateJobStatusNotFound(t *testing.T) {
 func TestGetNextJob(t *testing.T) {
 	dbpool := setupTestDB(t)
 	_, err := dbpool.Exec(context.Background(), "DELETE FROM jobs")
-if err != nil {
-    t.Fatalf("failed to clean test database: %v", err)
-}
+	if err != nil {
+		t.Fatalf("failed to clean test database: %v", err)
+	}
 	jobs := []Job{
 		{
 			Name:     "Email Report",
@@ -300,7 +300,7 @@ func TestClaimNextJob(t *testing.T) {
 		}
 	})
 
-	claimedJob, err := claimNextJob(context.Background(),dbpool)
+	claimedJob, err := claimNextJob(context.Background(), dbpool)
 	if err != nil {
 		t.Fatalf("claimNextJob returned an error: %v", err)
 	}
@@ -316,129 +316,129 @@ func TestClaimNextJob(t *testing.T) {
 	}
 }
 func TestConcurrentClaimNextJob(t *testing.T) {
-    dbpool := setupTestDB(t)
+	dbpool := setupTestDB(t)
 
-    jobs := []*Job{
-        {Name: "Concurrent Job A", Priority: 5, Status: JobStatusQueued},
-        {Name: "Concurrent Job B", Priority: 3, Status: JobStatusQueued},
-    }
+	jobs := []*Job{
+		{Name: "Concurrent Job A", Priority: 5, Status: JobStatusQueued},
+		{Name: "Concurrent Job B", Priority: 3, Status: JobStatusQueued},
+	}
 
-    // Clean up only jobs created by this test.
-    t.Cleanup(func() {
-        for _, job := range jobs {
-            if job.ID == 0 {
-                continue
-            }
+	// Clean up only jobs created by this test.
+	t.Cleanup(func() {
+		for _, job := range jobs {
+			if job.ID == 0 {
+				continue
+			}
 
-            _, err := dbpool.Exec(
-                context.Background(),
-                "DELETE FROM jobs WHERE id = $1",
-                job.ID,
-            )
-            if err != nil {
-                t.Errorf("cleanup failed for job %d: %v", job.ID, err)
-            }
-        }
-    })
+			_, err := dbpool.Exec(
+				context.Background(),
+				"DELETE FROM jobs WHERE id = $1",
+				job.ID,
+			)
+			if err != nil {
+				t.Errorf("cleanup failed for job %d: %v", job.ID, err)
+			}
+		}
+	})
 
-    // Insert both jobs.
-    for _, job := range jobs {
-        if err := insertJob(dbpool, job); err != nil {
-            t.Fatalf("failed to insert job: %v", err)
-        }
-    }
+	// Insert both jobs.
+	for _, job := range jobs {
+		if err := insertJob(dbpool, job); err != nil {
+			t.Fatalf("failed to insert job: %v", err)
+		}
+	}
 
-    type claimResult struct {
-        job *Job
-        err error
-    }
+	type claimResult struct {
+		job *Job
+		err error
+	}
 
-    results := make(chan claimResult, 2)
-    start := make(chan struct{})
+	results := make(chan claimResult, 2)
+	start := make(chan struct{})
 
-    // Simulate two schedulers.
-    for i := 0; i < 2; i++ {
-        go func() {
-            <-start
+	// Simulate two schedulers.
+	for i := 0; i < 2; i++ {
+		go func() {
+			<-start
 
-            job, err := claimNextJob(context.Background(),dbpool)
-            results <- claimResult{
-                job: job,
-                err: err,
-            }
-        }()
-    }
+			job, err := claimNextJob(context.Background(), dbpool)
+			results <- claimResult{
+				job: job,
+				err: err,
+			}
+		}()
+	}
 
-    // Release both goroutines at approximately the same time.
-    close(start)
+	// Release both goroutines at approximately the same time.
+	close(start)
 
-    first := <-results
-    second := <-results
+	first := <-results
+	second := <-results
 
-    if first.err != nil {
-        t.Fatalf("first scheduler failed: %v", first.err)
-    }
+	if first.err != nil {
+		t.Fatalf("first scheduler failed: %v", first.err)
+	}
 
-    if second.err != nil {
-        t.Fatalf("second scheduler failed: %v", second.err)
-    }
+	if second.err != nil {
+		t.Fatalf("second scheduler failed: %v", second.err)
+	}
 
-    if first.job.ID == second.job.ID {
-        t.Fatalf(
-            "both schedulers claimed the same job: ID %d",
-            first.job.ID,
-        )
-    }
+	if first.job.ID == second.job.ID {
+		t.Fatalf(
+			"both schedulers claimed the same job: ID %d",
+			first.job.ID,
+		)
+	}
 
-    if first.job.Status != JobStatusAssigned ||
-        second.job.Status != JobStatusAssigned {
-        t.Errorf("expected both jobs to be ASSIGNED")
-    }
+	if first.job.Status != JobStatusAssigned ||
+		second.job.Status != JobStatusAssigned {
+		t.Errorf("expected both jobs to be ASSIGNED")
+	}
 }
 func TestClaimNextJobSkipsLockedJob(t *testing.T) {
-    dbpool := setupTestDB(t)
-    ctx := context.Background()
+	dbpool := setupTestDB(t)
+	ctx := context.Background()
 
-    jobs := []*Job{
-        {Name: "Locked High Priority", Priority: 5, Status: JobStatusQueued},
-        {Name: "Available Lower Priority", Priority: 3, Status: JobStatusQueued},
-    }
+	jobs := []*Job{
+		{Name: "Locked High Priority", Priority: 5, Status: JobStatusQueued},
+		{Name: "Available Lower Priority", Priority: 3, Status: JobStatusQueued},
+	}
 
-    // Insert test jobs.
-    for _, job := range jobs {
-        if err := insertJob(dbpool, job); err != nil {
-            t.Fatalf("failed to insert job: %v", err)
-        }
-    }
+	// Insert test jobs.
+	for _, job := range jobs {
+		if err := insertJob(dbpool, job); err != nil {
+			t.Fatalf("failed to insert job: %v", err)
+		}
+	}
 
-    // Clean up only this test's jobs.
-    t.Cleanup(func() {
-        for _, job := range jobs {
-            if job.ID == 0 {
-                continue
-            }
+	// Clean up only this test's jobs.
+	t.Cleanup(func() {
+		for _, job := range jobs {
+			if job.ID == 0 {
+				continue
+			}
 
-            _, err := dbpool.Exec(
-                ctx,
-                "DELETE FROM jobs WHERE id = $1",
-                job.ID,
-            )
-            if err != nil {
-                t.Errorf("cleanup failed for job %d: %v", job.ID, err)
-            }
-        }
-    })
+			_, err := dbpool.Exec(
+				ctx,
+				"DELETE FROM jobs WHERE id = $1",
+				job.ID,
+			)
+			if err != nil {
+				t.Errorf("cleanup failed for job %d: %v", job.ID, err)
+			}
+		}
+	})
 
-    // Transaction A locks the highest-priority job.
-    tx, err := dbpool.Begin(ctx)
-    if err != nil {
-        t.Fatalf("failed to begin transaction: %v", err)
-    }
-    defer tx.Rollback(ctx)
+	// Transaction A locks the highest-priority job.
+	tx, err := dbpool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("failed to begin transaction: %v", err)
+	}
+	defer tx.Rollback(ctx)
 
-    var lockedJobID int
+	var lockedJobID int
 
-    err = tx.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
         SELECT id
         FROM jobs
         WHERE status = $1
@@ -447,107 +447,118 @@ func TestClaimNextJobSkipsLockedJob(t *testing.T) {
         FOR UPDATE
     `, JobStatusQueued).Scan(&lockedJobID)
 
-    if err != nil {
-        t.Fatalf("failed to lock job: %v", err)
-    }
+	if err != nil {
+		t.Fatalf("failed to lock job: %v", err)
+	}
 
-    if lockedJobID != jobs[0].ID {
-        t.Fatalf("expected to lock job %d, got %d",
-            jobs[0].ID, lockedJobID)
-    }
+	if lockedJobID != jobs[0].ID {
+		t.Fatalf("expected to lock job %d, got %d",
+			jobs[0].ID, lockedJobID)
+	}
 
-    // Scheduler B should skip the locked job.
-    claimedJob, err := claimNextJob(context.Background(),dbpool)
-    if err != nil {
-        t.Fatalf("failed to claim next available job: %v", err)
-    }
+	// Scheduler B should skip the locked job.
+	claimedJob, err := claimNextJob(context.Background(), dbpool)
+	if err != nil {
+		t.Fatalf("failed to claim next available job: %v", err)
+	}
 
-    if claimedJob.ID != jobs[1].ID {
-        t.Errorf("expected job %d, got job %d",
-            jobs[1].ID, claimedJob.ID)
-    }
+	if claimedJob.ID != jobs[1].ID {
+		t.Errorf("expected job %d, got job %d",
+			jobs[1].ID, claimedJob.ID)
+	}
 
-    if claimedJob.Status != JobStatusAssigned {
-        t.Errorf("expected ASSIGNED, got %s", claimedJob.Status)
-    }
+	if claimedJob.Status != JobStatusAssigned {
+		t.Errorf("expected ASSIGNED, got %s", claimedJob.Status)
+	}
 
-    // Release Transaction A's lock.
-    if err := tx.Commit(ctx); err != nil {
-        t.Fatalf("failed to commit transaction: %v", err)
-    }
+	// Release Transaction A's lock.
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("failed to commit transaction: %v", err)
+	}
 
-    // Verify Job A was not assigned.
-    lockedJob, err := getJobByID(dbpool, jobs[0].ID)
-    if err != nil {
-        t.Fatalf("failed to retrieve locked job: %v", err)
-    }
+	// Verify Job A was not assigned.
+	lockedJob, err := getJobByID(dbpool, jobs[0].ID)
+	if err != nil {
+		t.Fatalf("failed to retrieve locked job: %v", err)
+	}
 
-    if lockedJob.Status != JobStatusQueued {
-        t.Errorf("expected locked job to remain QUEUED, got %s",
-            lockedJob.Status)
-    }
+	if lockedJob.Status != JobStatusQueued {
+		t.Errorf("expected locked job to remain QUEUED, got %s",
+			lockedJob.Status)
+	}
 }
 func TestRunScheduler(t *testing.T) {
-    dbpool := setupTestDB(t)
+	dbpool := setupTestDB(t)
 
-    job := &Job{
-        Name:     "Scheduler Test",
-        Priority: 3,
-        Status:   JobStatusQueued,
-    }
+	job := &Job{
+		Name:     "Scheduler Test",
+		Priority: 3,
+		Status:   JobStatusQueued,
+	}
 
-    if err := insertJob(dbpool, job); err != nil {
-        t.Fatalf("failed to insert job: %v", err)
-    }
+	if err := insertJob(dbpool, job); err != nil {
+		t.Fatalf("failed to insert job: %v", err)
+	}
 
-    t.Cleanup(func() {
-        _, err := dbpool.Exec(
-            context.Background(),
-            "DELETE FROM jobs WHERE id = $1",
-            job.ID,
-        )
-        if err != nil {
-            t.Errorf("failed to clean up job: %v", err)
-        }
-    })
+	t.Cleanup(func() {
+		_, err := dbpool.Exec(
+			context.Background(),
+			"DELETE FROM jobs WHERE id = $1",
+			job.ID,
+		)
+		if err != nil {
+			t.Errorf("failed to clean up job: %v", err)
+		}
+	})
 
-    ctx, cancel := context.WithCancel(context.Background())
-    defer cancel()
+	registry := NewWorkerRegistry()
 
-    done := make(chan struct{})
+	worker := &Worker{
+		ID:       "scheduler-test-worker",
+		Capacity: 1,
+	}
 
-    go func() {
-        defer close(done)
-        runScheduler(ctx, dbpool, time.Hour)
-    }()
+	if err := registry.Register(worker); err != nil {
+		t.Fatalf("failed to register worker: %v", err)
+	}
 
-    deadline := time.After(2 * time.Second)
-    ticker := time.NewTicker(10 * time.Millisecond)
-    defer ticker.Stop()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 
-    for {
-        select {
-        case <-deadline:
-            t.Fatal("scheduler did not claim the job")
+	done := make(chan struct{})
 
-        case <-ticker.C:
-            updatedJob, err := getJobByID(dbpool, job.ID)
-            if err != nil {
-                t.Fatalf("failed to retrieve job: %v", err)
-            }
+	go func() {
+		defer close(done)
+		runSchedulerWithWorkers(ctx, dbpool, registry, time.Hour)
+	}()
 
-            if updatedJob.Status == JobStatusAssigned {
-                cancel()
+	deadline := time.After(2 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
 
-                select {
-                case <-done:
-                    return
-                case <-time.After(time.Second):
-                    t.Fatal("scheduler did not stop after cancellation")
-                }
-            }
-        }
-    }
+	for {
+		select {
+		case <-deadline:
+			t.Fatal("scheduler did not claim the job")
+
+		case <-ticker.C:
+			updatedJob, err := getJobByID(dbpool, job.ID)
+			if err != nil {
+				t.Fatalf("failed to retrieve job: %v", err)
+			}
+
+			if updatedJob.Status == JobStatusAssigned {
+				cancel()
+
+				select {
+				case <-done:
+					return
+				case <-time.After(time.Second):
+					t.Fatal("scheduler did not stop after cancellation")
+				}
+			}
+		}
+	}
 }
 func TestProcessNextJobCancelledContext(t *testing.T) {
 	dbpool := setupTestDB(t)
@@ -623,117 +634,221 @@ func TestRunSchedulerRejectsInvalidInterval(t *testing.T) {
 	}
 }
 func TestUnassignedJobHasNilWorkerID(t *testing.T) {
-    dbpool := setupTestDB(t)
+	dbpool := setupTestDB(t)
 
-    job := Job{
-        Name:     "Test Assignment",
-        Priority: 3,
-        Status:   JobStatusQueued,
-    }
+	job := Job{
+		Name:     "Test Assignment",
+		Priority: 3,
+		Status:   JobStatusQueued,
+	}
 
-    if err := insertJob(dbpool, &job); err != nil {
-        t.Fatalf("failed to insert job: %v", err)
-    }
+	if err := insertJob(dbpool, &job); err != nil {
+		t.Fatalf("failed to insert job: %v", err)
+	}
 
-    t.Cleanup(func() {
-        _, err := dbpool.Exec(
-            context.Background(),
-            "DELETE FROM jobs WHERE id = $1",
-            job.ID,
-        )
-        if err != nil {
-            t.Errorf("cleanup failed: %v", err)
-        }
-    })
+	t.Cleanup(func() {
+		_, err := dbpool.Exec(
+			context.Background(),
+			"DELETE FROM jobs WHERE id = $1",
+			job.ID,
+		)
+		if err != nil {
+			t.Errorf("cleanup failed: %v", err)
+		}
+	})
 
-    retrieved, err := getJobByID(dbpool, job.ID)
-    if err != nil {
-        t.Fatalf("failed to retrieve job: %v", err)
-    }
+	retrieved, err := getJobByID(dbpool, job.ID)
+	if err != nil {
+		t.Fatalf("failed to retrieve job: %v", err)
+	}
 
-    if retrieved.AssignedWorkerID != nil {
-        t.Fatalf(
-            "expected nil AssignedWorkerID, got %v",
-            *retrieved.AssignedWorkerID,
-        )
-    }
+	if retrieved.AssignedWorkerID != nil {
+		t.Fatalf(
+			"expected nil AssignedWorkerID, got %v",
+			*retrieved.AssignedWorkerID,
+		)
+	}
 }
 
 func TestClaimNextJobForWorker(t *testing.T) {
-    dbpool := setupTestDB(t)
-    ctx := context.Background()
+	dbpool := setupTestDB(t)
+	ctx := context.Background()
 
-    // Remove leftover queued jobs so this test is deterministic.
-    _, err := dbpool.Exec(
-        ctx,
-        "DELETE FROM jobs WHERE status = $1",
-        JobStatusQueued,
-    )
-    if err != nil {
-        t.Fatalf("failed to clean queued jobs: %v", err)
-    }
+	// Remove leftover queued jobs so this test is deterministic.
+	_, err := dbpool.Exec(
+		ctx,
+		"DELETE FROM jobs WHERE status = $1",
+		JobStatusQueued,
+	)
+	if err != nil {
+		t.Fatalf("failed to clean queued jobs: %v", err)
+	}
 
-    job := Job{
-        Name:     "Worker Assignment Test",
-        Priority: 5,
-        Status:   JobStatusQueued,
-    }
+	job := Job{
+		Name:     "Worker Assignment Test",
+		Priority: 5,
+		Status:   JobStatusQueued,
+	}
 
-    if err := insertJob(dbpool, &job); err != nil {
-        t.Fatalf("failed to insert job: %v", err)
-    }
+	if err := insertJob(dbpool, &job); err != nil {
+		t.Fatalf("failed to insert job: %v", err)
+	}
 
-    t.Cleanup(func() {
-        _, err := dbpool.Exec(
-            ctx,
-            "DELETE FROM jobs WHERE id = $1",
-            job.ID,
-        )
-        if err != nil {
-            t.Errorf("cleanup failed: %v", err)
-        }
-    })
+	t.Cleanup(func() {
+		_, err := dbpool.Exec(
+			ctx,
+			"DELETE FROM jobs WHERE id = $1",
+			job.ID,
+		)
+		if err != nil {
+			t.Errorf("cleanup failed: %v", err)
+		}
+	})
 
-    workerID := "worker-01"
+	workerID := "worker-01"
 
-    // Claim the job for the specified worker.
-    claimedJob, err := claimNextJobForWorker(ctx, dbpool, workerID)
-    if err != nil {
-        t.Fatalf("failed to claim job: %v", err)
-    }
+	// Claim the job for the specified worker.
+	claimedJob, err := claimNextJobForWorker(ctx, dbpool, workerID)
+	if err != nil {
+		t.Fatalf("failed to claim job: %v", err)
+	}
 
-    // Verify the returned job.
-    if claimedJob.Status != JobStatusAssigned {
-        t.Errorf(
-            "expected status ASSIGNED, got %s",
-            claimedJob.Status,
-        )
-    }
+	// Verify the returned job.
+	if claimedJob.Status != JobStatusAssigned {
+		t.Errorf(
+			"expected status ASSIGNED, got %s",
+			claimedJob.Status,
+		)
+	}
 
-    if claimedJob.AssignedWorkerID == nil {
-        t.Fatal("expected assigned worker ID, got nil")
-    }
+	if claimedJob.AssignedWorkerID == nil {
+		t.Fatal("expected assigned worker ID, got nil")
+	}
 
-    if *claimedJob.AssignedWorkerID != workerID {
-        t.Errorf(
-            "expected worker ID %s, got %s",
-            workerID,
-            *claimedJob.AssignedWorkerID,
-        )
-    }
+	if *claimedJob.AssignedWorkerID != workerID {
+		t.Errorf(
+			"expected worker ID %s, got %s",
+			workerID,
+			*claimedJob.AssignedWorkerID,
+		)
+	}
 
-    // Verify that the assignment was persisted in PostgreSQL.
-    storedJob, err := getJobByID(dbpool, job.ID)
-    if err != nil {
-        t.Fatalf("failed to retrieve stored job: %v", err)
-    }
+	// Verify that the assignment was persisted in PostgreSQL.
+	storedJob, err := getJobByID(dbpool, job.ID)
+	if err != nil {
+		t.Fatalf("failed to retrieve stored job: %v", err)
+	}
 
-    if storedJob.Status != JobStatusAssigned {
-        t.Errorf("expected stored status ASSIGNED, got %s", storedJob.Status)
-    }
+	if storedJob.Status != JobStatusAssigned {
+		t.Errorf("expected stored status ASSIGNED, got %s", storedJob.Status)
+	}
 
-    if storedJob.AssignedWorkerID == nil ||
-        *storedJob.AssignedWorkerID != workerID {
-        t.Errorf("worker assignment was not persisted correctly")
-    }
+	if storedJob.AssignedWorkerID == nil ||
+		*storedJob.AssignedWorkerID != workerID {
+		t.Errorf("worker assignment was not persisted correctly")
+	}
+}
+
+func TestProcessNextJobReleasesSlotWhenQueueIsEmpty(t *testing.T) {
+	dbpool := setupTestDB(t)
+	ctx := context.Background()
+
+	// Ensure the test queue is empty.
+	_, err := dbpool.Exec(
+		ctx,
+		"DELETE FROM jobs WHERE status = $1",
+		JobStatusQueued,
+	)
+	if err != nil {
+		t.Fatalf("failed to clear queued jobs: %v", err)
+	}
+
+	registry := NewWorkerRegistry()
+	worker := &Worker{
+		ID:       "empty-queue-worker",
+		Capacity: 2,
+	}
+
+	if err := registry.Register(worker); err != nil {
+		t.Fatalf("failed to register worker: %v", err)
+	}
+
+	processNextJobWithWorkers(ctx, dbpool, registry)
+
+	if got := worker.AvailableSlots(); got != 2 {
+		t.Errorf("expected 2 available slots, got %d", got)
+	}
+}
+
+func TestSchedulerAssignsJobToAvailableWorker(t *testing.T) {
+	dbpool := setupTestDB(t)
+	ctx := context.Background()
+
+	// Keep this test deterministic.
+	_, err := dbpool.Exec(
+		ctx,
+		"DELETE FROM jobs WHERE status = $1",
+		JobStatusQueued,
+	)
+	if err != nil {
+		t.Fatalf("failed to clear queued jobs: %v", err)
+	}
+
+	job := &Job{
+		Name:     "Scheduler Worker Integration",
+		Priority: 5,
+		Status:   JobStatusQueued,
+	}
+
+	if err := insertJob(dbpool, job); err != nil {
+		t.Fatalf("failed to insert job: %v", err)
+	}
+
+	t.Cleanup(func() {
+		_, err := dbpool.Exec(
+			context.Background(),
+			"DELETE FROM jobs WHERE id = $1",
+			job.ID,
+		)
+		if err != nil {
+			t.Errorf("cleanup failed: %v", err)
+		}
+	})
+
+	registry := NewWorkerRegistry()
+	worker := &Worker{
+		ID:       "integration-worker",
+		Capacity: 1,
+	}
+
+	if err := registry.Register(worker); err != nil {
+		t.Fatalf("failed to register worker: %v", err)
+	}
+
+	processNextJobWithWorkers(ctx, dbpool, registry)
+
+	assignedJob, err := getJobByID(dbpool, job.ID)
+	if err != nil {
+		t.Fatalf("failed to retrieve job: %v", err)
+	}
+
+	if assignedJob.Status != JobStatusAssigned {
+		t.Fatalf("expected ASSIGNED, got %s", assignedJob.Status)
+	}
+
+	if assignedJob.AssignedWorkerID == nil {
+		t.Fatal("expected assigned worker ID, got nil")
+	}
+
+	if *assignedJob.AssignedWorkerID != worker.ID {
+		t.Errorf(
+			"expected worker %s, got %s",
+			worker.ID,
+			*assignedJob.AssignedWorkerID,
+		)
+	}
+
+	if got := worker.AvailableSlots(); got != 0 {
+		t.Errorf("expected 0 available slots, got %d", got)
+	}
 }
