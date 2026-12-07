@@ -859,3 +859,85 @@ func TestSchedulerAssignsJobToAvailableWorker(t *testing.T) {
 		t.Errorf("expected all worker slots to be available, got %d", got)
 	}
 }
+func TestCompleteJobInDB(t *testing.T) {
+	dbpool := setupTestDB(t)
+
+	job := &Job{
+		Name:     "Completion Test",
+		Priority: 5,
+		Status:   JobStatusQueued,
+	}
+
+	if err := insertJob(dbpool, job); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_, err := dbpool.Exec(context.Background(),
+			"DELETE FROM jobs WHERE id = $1", job.ID)
+		if err != nil {
+			t.Errorf("cleanup failed: %v", err)
+		}
+	})
+
+	if err := updateJobStatus(dbpool, job.ID, JobStatusAssigned); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := updateJobStatus(dbpool, job.ID, JobStatusRunning); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := completeJobInDB(dbpool, job.ID); err != nil {
+		t.Fatalf("completion failed: %v", err)
+	}
+
+	completedJob, err := getJobByID(dbpool, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if completedJob.Status != JobStatusCompleted {
+		t.Errorf("expected COMPLETED, got %s", completedJob.Status)
+	}
+}
+func TestCompleteJobInDBRejectsAssignedJob(t *testing.T) {
+	dbpool := setupTestDB(t)
+
+	job := &Job{
+		Name:     "Invalid Completion Test",
+		Priority: 5,
+		Status:   JobStatusQueued,
+	}
+
+	if err := insertJob(dbpool, job); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_, err := dbpool.Exec(context.Background(),
+			"DELETE FROM jobs WHERE id = $1", job.ID)
+		if err != nil {
+			t.Errorf("cleanup failed: %v", err)
+		}
+	})
+
+	if err := updateJobStatus(dbpool, job.ID, JobStatusAssigned); err != nil {
+		t.Fatal(err)
+	}
+
+	err := completeJobInDB(dbpool, job.ID)
+
+	if !errors.Is(err, ErrInvalidTransition) {
+		t.Errorf("expected ErrInvalidTransition, got %v", err)
+	}
+}
+func TestCompleteNonexistentJob(t *testing.T) {
+	dbpool := setupTestDB(t)
+
+	err := completeJobInDB(dbpool, -999)
+
+	if !errors.Is(err, ErrJobNotFound) {
+		t.Errorf("expected ErrJobNotFound, got %v", err)
+	}
+}

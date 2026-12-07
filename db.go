@@ -155,6 +155,14 @@ func updateJobStatus(
 
 	return tx.Commit(ctx)
 }
+
+func completeJobInDB(
+	dbpool *pgxpool.Pool,
+	id int,
+) error {
+	return updateJobStatus(dbpool, id, JobStatusCompleted)
+}
+
 func getNextJob(dbpool *pgxpool.Pool) (*Job, error) {
 	query := `
         SELECT id, name, priority, status, assigned_worker_id
