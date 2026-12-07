@@ -267,3 +267,113 @@ func TestUnregisterWorkerWithActiveJobs(t *testing.T) {
         t.Fatal("worker should remain registered")
     }
 }
+
+func TestRecordJobAssignment(t *testing.T) {
+	registry := NewWorkerRegistry()
+	worker := &Worker{ID: "worker-01", Capacity: 2}
+
+	if err := registry.Register(worker); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := worker.TryAcquireSlot(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := registry.RecordJobAssignment(1, "worker-01"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRecordDuplicateJobAssignment(t *testing.T) {
+	registry := NewWorkerRegistry()
+	worker := &Worker{ID: "worker-01", Capacity: 2}
+
+	if err := registry.Register(worker); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.TryAcquireSlot(); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.RecordJobAssignment(1, "worker-01"); err != nil {
+		t.Fatal(err)
+	}
+
+	err := registry.RecordJobAssignment(1, "worker-01")
+	if !errors.Is(err, ErrJobAlreadyTracked) {
+		t.Errorf("expected ErrJobAlreadyTracked, got %v", err)
+	}
+}
+
+func TestRecordAssignmentForUnknownWorker(t *testing.T) {
+	registry := NewWorkerRegistry()
+
+	err := registry.RecordJobAssignment(1, "unknown-worker")
+	if !errors.Is(err, ErrWorkerNotFound) {
+		t.Errorf("expected ErrWorkerNotFound, got %v", err)
+	}
+}
+
+func TestCompleteJobReleasesWorkerSlot(t *testing.T) {
+	registry := NewWorkerRegistry()
+	worker := &Worker{ID: "worker-01", Capacity: 2}
+
+	if err := registry.Register(worker); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.TryAcquireSlot(); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.RecordJobAssignment(1, "worker-01"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := registry.CompleteJob(1); err != nil {
+		t.Fatalf("CompleteJob() error: %v", err)
+	}
+
+	if got := worker.AvailableSlots(); got != 2 {
+		t.Errorf("expected 2 available slots, got %d", got)
+	}
+}
+
+func TestCompleteJobTwice(t *testing.T) {
+	registry := NewWorkerRegistry()
+	worker := &Worker{ID: "worker-01", Capacity: 2}
+
+	if err := registry.Register(worker); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.TryAcquireSlot(); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.RecordJobAssignment(1, "worker-01"); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.CompleteJob(1); err != nil {
+		t.Fatal(err)
+	}
+
+	err := registry.CompleteJob(1)
+	if !errors.Is(err, ErrJobNotTracked) {
+		t.Errorf("expected ErrJobNotTracked, got %v", err)
+	}
+}
+
+func TestRecordInvalidJobID(t *testing.T) {
+	registry := NewWorkerRegistry()
+
+	err := registry.RecordJobAssignment(0, "worker-01")
+	if !errors.Is(err, ErrInvalidJobID) {
+		t.Errorf("expected ErrInvalidJobID, got %v", err)
+	}
+}
+
+func TestCompleteInvalidJobID(t *testing.T) {
+	registry := NewWorkerRegistry()
+
+	err := registry.CompleteJob(0)
+	if !errors.Is(err, ErrInvalidJobID) {
+		t.Errorf("expected ErrInvalidJobID, got %v", err)
+	}
+}

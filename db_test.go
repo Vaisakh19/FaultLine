@@ -851,4 +851,11 @@ func TestSchedulerAssignsJobToAvailableWorker(t *testing.T) {
 	if got := worker.AvailableSlots(); got != 0 {
 		t.Errorf("expected 0 available slots, got %d", got)
 	}
+	if err := registry.CompleteJob(job.ID); err != nil {
+		t.Fatalf("expected job assignment to be tracked: %v", err)
+	}
+
+	if got := worker.AvailableSlots(); got != worker.Capacity {
+		t.Errorf("expected all worker slots to be available, got %d", got)
+	}
 }

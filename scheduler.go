@@ -104,10 +104,16 @@ func processNextJobWithWorkers(
 		}
 
 		// Keep the slot reserved until the job finishes.
-		log.Printf(
-			"scheduler: assigned job %d to worker %s",
-			job.ID,
-			worker.ID,
-		)
+		if err := registry.RecordJobAssignment(job.ID, worker.ID); err != nil {
+    log.Printf(
+        "scheduler: CRITICAL: failed to track assignment for job %d and worker %s: %v",
+        job.ID,
+        worker.ID,
+        err,
+    )
+    return
+}
+
+log.Printf("scheduler: assigned job %d to worker %s", job.ID, worker.ID)
 	}
 }
