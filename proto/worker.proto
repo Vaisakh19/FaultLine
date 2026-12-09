@@ -1,0 +1,63 @@
+
+syntax = "proto3";
+
+package faultline.worker.v1;
+
+option go_package = "github.com/Vaisakh19/FaultLine/proto;workerpb";
+
+// Communication channel between the scheduler and a worker.
+service WorkerService {
+  rpc Connect(stream WorkerMessage) returns (stream SchedulerMessage);
+}
+
+// Messages sent by the worker to the scheduler.
+message WorkerMessage {
+  oneof payload {
+    RegisterWorker register = 1;
+    Heartbeat heartbeat = 2;
+    JobResult job_result = 3;
+  }
+}
+
+// Messages sent by the scheduler to the worker.
+message SchedulerMessage {
+  oneof payload {
+    RegistrationAck registration_ack = 1;
+    HeartbeatAck heartbeat_ack = 2;
+    JobAssignment job_assignment = 3;
+  }
+}
+
+message RegisterWorker {
+  string worker_id = 1;
+  int32 capacity = 2;
+}
+
+message Heartbeat {
+  string worker_id = 1;
+  int64 timestamp_unix = 2;
+  int32 active_jobs = 3;
+}
+
+message JobResult {
+  int64 job_id = 1;
+  bool success = 2;
+  string result = 3;
+  string error_message = 4;
+}
+
+message RegistrationAck {
+  bool accepted = 1;
+  string message = 2;
+}
+
+message HeartbeatAck {
+  bool acknowledged = 1;
+}
+
+message JobAssignment {
+  int64 job_id = 1;
+  string name = 2;
+  int32 priority = 3;
+  string payload = 4;
+}
