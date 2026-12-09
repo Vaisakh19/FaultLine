@@ -941,3 +941,254 @@ func TestCompleteNonexistentJob(t *testing.T) {
 		t.Errorf("expected ErrJobNotFound, got %v", err)
 	}
 }
+
+func TestCompleteJobLifecycle(t *testing.T) {
+	dbpool := setupTestDB(t)
+	//ctx := context.Background()
+
+	job := &Job{
+		Name:     "Completion Lifecycle Test",
+		Priority: 5,
+		Status:   JobStatusQueued,
+	}
+
+	if err := insertJob(dbpool, job); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() {
+		_, err := dbpool.Exec(
+			context.Background(),
+			"DELETE FROM jobs WHERE id = $1",
+			job.ID,
+		)
+		if err != nil {
+			t.Errorf("cleanup failed: %v", err)
+		}
+	})
+
+	if err := updateJobStatus(dbpool, job.ID, JobStatusAssigned); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := updateJobStatus(dbpool, job.ID, JobStatusRunning); err != nil {
+		t.Fatal(err)
+	}
+
+	registry := NewWorkerRegistry()
+	worker := &Worker{ID: "completion-worker", Capacity: 1}
+
+	if err := registry.Register(worker); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := worker.TryAcquireSlot(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := registry.RecordJobAssignment(job.ID, worker.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Complete the job through the lifecycle coordinator.
+	if err := completeJobLifecycle(dbpool, registry, job.ID); err != nil {
+		t.Fatalf("completion lifecycle failed: %v", err)
+	}
+
+	completedJob, err := getJobByID(dbpool, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if completedJob.Status != JobStatusCompleted {
+		t.Errorf("expected COMPLETED, got %s", completedJob.Status)
+	}
+
+	if got := worker.AvailableSlots(); got != 1 {
+		t.Errorf("expected 1 available slot, got %d", got)
+	}
+
+	// A duplicate completion must not release capacity again.
+	err = completeJobLifecycle(dbpool, registry, job.ID)
+	if !errors.Is(err, ErrInvalidTransition) {
+		t.Errorf("expected ErrInvalidTransition, got %v", err)
+	}
+
+	if got := worker.AvailableSlots(); got != 1 {
+		t.Errorf("expected slot count to remain 1, got %d", got)
+	}
+}
+func TestStartJobLifecycle(t *testing.T) {
+    dbpool := setupTestDB(t)
+
+    job := &Job{
+        Name:     "Start Lifecycle Test",
+        Priority: 5,
+        Status:   JobStatusQueued,
+    }
+
+    if err := insertJob(dbpool, job); err != nil {
+        t.Fatal(err)
+    }
+
+    t.Cleanup(func() {
+        _, err := dbpool.Exec(context.Background(),
+            "DELETE FROM jobs WHERE id = $1", job.ID)
+        if err != nil {
+            t.Errorf("cleanup failed: %v", err)
+        }
+    })
+
+    if err := updateJobStatus(dbpool, job.ID, JobStatusAssigned); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := startJobLifecycle(dbpool, job.ID); err != nil {
+        t.Fatalf("expected job to start: %v", err)
+    }
+
+    updatedJob, err := getJobByID(dbpool, job.ID)
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    if updatedJob.Status != JobStatusRunning {
+        t.Errorf("expected RUNNING, got %s", updatedJob.Status)
+    }
+}
+
+func TestStartJobLifecycleRejectsQueuedJob(t *testing.T) {
+    dbpool := setupTestDB(t)
+
+    job := &Job{
+        Name:     "Invalid Start Test",
+        Priority: 5,
+        Status:   JobStatusQueued,
+    }
+
+    if err := insertJob(dbpool, job); err != nil {
+        t.Fatal(err)
+    }
+
+    t.Cleanup(func() {
+        _, err := dbpool.Exec(context.Background(),
+            "DELETE FROM jobs WHERE id = $1", job.ID)
+        if err != nil {
+            t.Errorf("cleanup failed: %v", err)
+        }
+    })
+
+    err := startJobLifecycle(dbpool, job.ID)
+
+    if !errors.Is(err, ErrInvalidTransition) {
+        t.Fatalf("expected ErrInvalidTransition, got %v", err)
+    }
+}
+
+func TestStartJobLifecycleRejectsMissingJob(t *testing.T) {
+    dbpool := setupTestDB(t)
+
+    err := startJobLifecycle(dbpool, -999)
+
+    if !errors.Is(err, ErrJobNotFound) {
+        t.Fatalf("expected ErrJobNotFound, got %v", err)
+    }
+}
+func TestFailJobLifecycle(t *testing.T) {
+    dbpool := setupTestDB(t)
+
+    job := &Job{
+        Name:     "Failure Lifecycle Test",
+        Priority: 5,
+        Status:   JobStatusQueued,
+    }
+
+    if err := insertJob(dbpool, job); err != nil {
+        t.Fatal(err)
+    }
+
+    t.Cleanup(func() {
+        _, err := dbpool.Exec(context.Background(),
+            "DELETE FROM jobs WHERE id = $1", job.ID)
+        if err != nil {
+            t.Errorf("cleanup failed: %v", err)
+        }
+    })
+
+    if err := updateJobStatus(dbpool, job.ID, JobStatusAssigned); err != nil {
+        t.Fatal(err)
+    }
+    if err := updateJobStatus(dbpool, job.ID, JobStatusRunning); err != nil {
+        t.Fatal(err)
+    }
+
+    registry := NewWorkerRegistry()
+    worker := &Worker{ID: "failure-worker", Capacity: 1}
+
+    if err := registry.Register(worker); err != nil {
+        t.Fatal(err)
+    }
+    if err := worker.TryAcquireSlot(); err != nil {
+        t.Fatal(err)
+    }
+    if err := registry.RecordJobAssignment(job.ID, worker.ID); err != nil {
+        t.Fatal(err)
+    }
+
+    if err := failJobLifecycle(dbpool, registry, job.ID); err != nil {
+        t.Fatalf("expected job failure lifecycle to succeed: %v", err)
+    }
+
+    failedJob, err := getJobByID(dbpool, job.ID)
+    if err != nil {
+        t.Fatal(err)
+    }
+
+    if failedJob.Status != JobStatusFailed {
+        t.Errorf("expected FAILED, got %s", failedJob.Status)
+    }
+
+    if got := worker.AvailableSlots(); got != worker.Capacity {
+        t.Errorf("expected worker capacity to be restored, got %d", got)
+    }
+}
+
+func TestFailJobLifecycleRejectsQueuedJob(t *testing.T) {
+    dbpool := setupTestDB(t)
+
+    job := &Job{
+        Name:     "Invalid Failure Test",
+        Priority: 5,
+        Status:   JobStatusQueued,
+    }
+
+    if err := insertJob(dbpool, job); err != nil {
+        t.Fatal(err)
+    }
+
+    t.Cleanup(func() {
+        _, err := dbpool.Exec(context.Background(),
+            "DELETE FROM jobs WHERE id = $1", job.ID)
+        if err != nil {
+            t.Errorf("cleanup failed: %v", err)
+        }
+    })
+
+    registry := NewWorkerRegistry()
+
+    err := failJobLifecycle(dbpool, registry, job.ID)
+
+    if !errors.Is(err, ErrInvalidTransition) {
+        t.Fatalf("expected ErrInvalidTransition, got %v", err)
+    }
+}
+
+func TestFailJobLifecycleRejectsNilRegistry(t *testing.T) {
+    dbpool := setupTestDB(t)
+
+    err := failJobLifecycle(dbpool, nil, 1)
+
+    if err == nil {
+        t.Fatal("expected error for nil registry")
+    }
+}

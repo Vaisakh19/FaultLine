@@ -117,3 +117,56 @@ func processNextJobWithWorkers(
 log.Printf("scheduler: assigned job %d to worker %s", job.ID, worker.ID)
 	}
 }
+
+func completeJobLifecycle(
+	dbpool *pgxpool.Pool,
+	registry *WorkerRegistry,
+	jobID int,
+) error {
+	if registry == nil {
+		return errors.New("worker registry cannot be nil")
+	}
+
+	// First, persist completion in PostgreSQL.
+	if err := completeJobInDB(dbpool, jobID); err != nil {
+		return err
+	}
+
+	// Only release capacity after database completion succeeds.
+	if err := registry.CompleteJob(jobID); err != nil {
+		return err
+	}
+
+	log.Printf("scheduler: completed job %d", jobID)
+	return nil
+}
+func startJobLifecycle(dbpool *pgxpool.Pool, jobID int) error {
+    // Only an ASSIGNED job can transition to RUNNING.
+    if err := updateJobStatus(dbpool, jobID, JobStatusRunning); err != nil {
+        return err
+    }
+
+    log.Printf("scheduler: started job %d", jobID)
+    return nil
+}
+func failJobLifecycle(
+    dbpool *pgxpool.Pool,
+    registry *WorkerRegistry,
+    jobID int,
+) error {
+    if registry == nil {
+        return errors.New("worker registry cannot be nil")
+    }
+
+    // Persist failure before releasing worker capacity.
+    if err := updateJobStatus(dbpool, jobID, JobStatusFailed); err != nil {
+        return err
+    }
+
+    if err := registry.CompleteJob(jobID); err != nil {
+        return err
+    }
+
+    log.Printf("scheduler: failed job %d", jobID)
+    return nil
+}
